@@ -690,8 +690,11 @@ def test_unstarted_wrapper_closes_its_coroutine(mock_transport, mock_session, mo
         (make_mcp_error(-32000, "Connection closed"), True),
         (make_mcp_error(-32600, "Session terminated"), True),
         (make_mcp_error(-32001, "Session not found"), True),
+        (make_mcp_error(-32004, "Session not found or expired"), True),  # AgentCore Gateway (#7527)
         (MCPClientInitializationError("the client session was not initialized"), True),
         (make_mcp_error(-32001, "Request timed out"), False),
+        (make_mcp_error(-32004, "browser session not found"), False),
+        (make_mcp_error(-32004, "Database session terminated unexpectedly"), False),
         (make_mcp_error(-32000, "tool failed"), False),
         (RuntimeError("tool raised"), False),
     ],

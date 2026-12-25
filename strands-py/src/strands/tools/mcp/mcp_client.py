@@ -1614,10 +1614,15 @@ class MCPClient(ToolProvider):
 
     def _is_session_terminated_error(self, error: Exception) -> bool:
         """Whether the server rejected the call because it no longer knows this session (transport still alive)."""
-        if not isinstance(error, MCPError) or error.error.code not in _SESSION_LOST_ERROR_CODES:
+        if not isinstance(error, MCPError):
             return False
         error_msg = error.error.message.lower()
-        return any(pattern in error_msg for pattern in _SESSION_LOST_ERROR_PATTERNS)
+        # Match AgentCore Gateway's full message to avoid retrying tool errors like "browser session not found".
+        if error.error.code == -32004:
+            return error_msg == "session not found or expired"
+        return error.error.code in _SESSION_LOST_ERROR_CODES and any(
+            pattern in error_msg for pattern in _SESSION_LOST_ERROR_PATTERNS
+        )
 
     def _reconnect(self, broken_session_id: uuid.UUID | None, cancel_signal: threading.Event | None = None) -> bool:
         """Rebuild the connection unless a usable session is already up.
