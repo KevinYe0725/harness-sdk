@@ -123,26 +123,23 @@ async def test_call_tool_async_retries_once_after_mid_call_drop(mock_transport, 
     client.stop(None, None, None)
 
 
-def test_typescript_server_session_not_found_triggers_reconnect(mock_transport, mock_session):
-    """TypeScript SDK servers answer a forgotten session with a 404 carrying -32001 'Session not found'."""
-    mock_session.call_tool.side_effect = [make_mcp_error(-32001, "Session not found"), _ok_result("retried")]
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        pytest.param(-32600, "Session terminated", id="mcp-2x-404-fallback"),
+        pytest.param(-32001, "Session not found", id="typescript-sdk"),
+        pytest.param(-32004, "Session not found or expired", id="agentcore-gateway"),
+    ],
+)
+def test_call_tool_sync_reconnects_when_server_forgets_session(mock_transport, mock_session, code, message):
+    """A forgotten session on a live transport triggers one reconnect and one retry (#7527)."""
+    mock_session.call_tool.side_effect = [make_mcp_error(code, message), _ok_result("retried")]
 
     with MCPClient(mock_transport["transport_callable"], auto_reconnect=True) as client:
-        result = _call(client)
+        tru_result = _call(client)
 
-    assert result == _success(text="retried")
-    assert mock_session.call_tool.call_count == 2
-    assert mock_transport["transport_callable"].call_count == 2
-
-
-def test_session_terminated_error_triggers_reconnect(mock_transport, mock_session):
-    """A live transport whose server forgot the session (404 -> 'Session terminated') is rebuilt."""
-    mock_session.call_tool.side_effect = [make_mcp_error(-32600, "Session terminated"), _ok_result("retried")]
-
-    with MCPClient(mock_transport["transport_callable"], auto_reconnect=True) as client:
-        result = _call(client)
-
-    assert result == _success(text="retried")
+    exp_result = _success(text="retried")
+    assert tru_result == exp_result
     assert mock_session.call_tool.call_count == 2
     assert mock_transport["transport_callable"].call_count == 2
 
@@ -514,7 +511,7 @@ def test_concurrent_session_terminated_failures_share_one_reconnect(mock_transpo
 
 
 def test_tool_error_mentioning_session_is_not_treated_as_lost_session(mock_transport, mock_session):
-    """Only INVALID_REQUEST carries the transport's session-lost message; a tool's own wording is a tool error."""
+    """A tool error with an unrelated code is not retried even if it mentions a missing session."""
     mock_session.call_tool.side_effect = make_mcp_error(-32603, "browser session not found")
 
     with MCPClient(mock_transport["transport_callable"], auto_reconnect=True) as client:
@@ -690,11 +687,12 @@ def test_unstarted_wrapper_closes_its_coroutine(mock_transport, mock_session, mo
         (make_mcp_error(-32000, "Connection closed"), True),
         (make_mcp_error(-32600, "Session terminated"), True),
         (make_mcp_error(-32001, "Session not found"), True),
-        (make_mcp_error(-32004, "Session not found or expired"), True),  # AgentCore Gateway (#7527)
+        (make_mcp_error(-32004, "SESSION NOT FOUND OR EXPIRED"), True),  # AgentCore Gateway (#7527)
         (MCPClientInitializationError("the client session was not initialized"), True),
         (make_mcp_error(-32001, "Request timed out"), False),
-        (make_mcp_error(-32004, "browser session not found"), False),
+        (make_mcp_error(-32004, "browser session not found or expired"), False),
         (make_mcp_error(-32004, "Database session terminated unexpectedly"), False),
+        (make_mcp_error(-32603, "Session not found or expired"), False),
         (make_mcp_error(-32000, "tool failed"), False),
         (RuntimeError("tool raised"), False),
     ],
